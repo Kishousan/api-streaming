@@ -1,0 +1,125 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+enum VideoStatus {
+  PENDING
+  PROCESSING
+  READY
+  ERROR
+}
+
+model User {
+  id            String         @id @default(uuid())
+  email         String         @unique
+  passwordHash  String         @map("password_hash")
+  name          String
+  role          Role           @default(USER)
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  videos        Video[]
+  watchHistory  WatchHistory[]
+  refreshTokens RefreshToken[]
+
+  @@map("users")
+}
+
+model Video {
+  id           String            @id @default(uuid())
+  title        String
+  description  String?
+  filename     String
+  originalPath String            @map("original_path")
+  duration     Float?
+  thumbnailUrl String?           @map("thumbnail_url")
+  status       VideoStatus       @default(PENDING)
+  views        Int               @default(0)
+  userId       String            @map("user_id")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  qualities    VideoQuality[]
+  categories   VideoCategory[]
+  watchHistory WatchHistory[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("videos")
+}
+
+model VideoQuality {
+  id           String   @id @default(uuid())
+  videoId      String   @map("video_id")
+  quality      Int
+  playlistPath String   @map("playlist_path")
+  bitrate      Int
+  resolution   String
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  video Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@unique([videoId, quality])
+  @@map("video_qualities")
+}
+
+model Category {
+  id          String          @id @default(uuid())
+  name        String          @unique
+  description String?
+  createdAt   DateTime        @default(now()) @map("created_at")
+  videos      VideoCategory[]
+
+  @@map("categories")
+}
+
+model VideoCategory {
+  videoId    String @map("video_id")
+  categoryId String @map("category_id")
+
+  video    Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([videoId, categoryId])
+  @@map("video_categories")
+}
+
+model WatchHistory {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  videoId         String   @map("video_id")
+  progressSeconds Int      @default(0) @map("progress_seconds")
+  completed       Boolean  @default(false)
+  lastWatchedAt   DateTime @default(now()) @map("last_watched_at")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, videoId])
+  @@index([userId])
+  @@index([lastWatchedAt])
+  @@map("watch_history")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique @map("token_hash")
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}

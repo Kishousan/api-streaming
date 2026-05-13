@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment variables (contain secrets)
+*.env
+!.env.example
+
+# Storage (uploaded videos, HLS, thumbnails)
+/storage/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Claude Code
+.claude/
+tmpclaude-*
+
+# Docker volumes data (local dev)
+postgres_data/
+redis_data/

@@ -1,0 +1,108 @@
+# Nginx reverse proxy + cache for HLS streaming
+# Place in /etc/nginx/conf.d/streaming.conf or similar
+#
+# How it works:
+# - Proxies requests to the Node.js API
+# - Caches .ts segment files (the heaviest part)
+# - Does NOT cache .m3u8 playlists (they need fresh auth)
+#
+# Usage:
+# 1. Create cache directory: sudo mkdir -p /var/cache/nginx/hls
+# 2. Copy this file to /etc/nginx/conf.d/streaming.conf
+# 3. Adjust upstream port if needed
+# 4: reload: sudo nginx -t && sudo nginx -s reload
+
+proxy_cache_path /var/cache/nginx/hls levels=1:2 keys_zone=hls_cache:100m max_size=50g inactive=7d use_temp_path=off;
+
+upstream streaming_api {
+    # Round-robin across cluster workers or multiple instances
+    server 127.0.0.1:3000;
+    # Add more servers for horizontal scaling:
+    # server 127.0.0.1:3001;
+    # server 10.0.0.2:3000;
+}
+
+server {
+    listen 80;
+    server_name your-domain.com;
+
+    # Redirect HTTP to HTTPS in production
+    # return 301 https://$host$request_uri;
+
+    # Increase client body size for video uploads
+    client_max_body_size 5G;
+
+    # Health check — pass through without cache
+    location /health {
+        proxy_pass http://streaming_api;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Auth routes — no cache
+    location /api/v1/auth {
+        proxy_pass http://streaming_api;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # HLS playlists (.m3u8) — no cache (needs fresh signed URLs)
+    location ~ ^/api/v1/videos/.+/stream(/\d+)?$ {
+        proxy_pass http://streaming_api;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    # HLS segments (.ts) — CACHE THIS (the heaviest part)
+    location ~ ^/api/v1/videos/.+/stream/.+/.+\.ts$ {
+        proxy_pass http://streaming_api;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization $http_authorization;
+
+        # Cache settings
+        proxy_cache hls_cache;
+        proxy_cache_valid 200 7d;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        proxy_cache_lock on;
+        proxy_cache_key "$request_uri";
+        add_header X-Cache-Status $upstream_cache_status;
+
+        # Ignore client headers that would bypass cache
+        proxy_ignore_headers Set-Cookie Cache-Control;
+    }
+
+    # All other API routes — pass through
+    location /api/ {
+        proxy_pass http://streaming_api;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization $http_authorization;
+    }
+}
+
+# HTTPS server (uncomment for production with SSL)
+# server {
+#     listen 443 ssl http2;
+#     server_name your-domain.com;
+#
+#     ssl_certificate /etc/letsencrypt/live/your-domain.com/fullchain.pem;
+#     ssl_certificate_key /etc/letsencrypt/live/your-domain.com/privkey.pem;
+#     ssl_protocols TLSv1.2 TLSv1.3;
+#
+#     # ... same location blocks as above ...
+# }

@@ -1,0 +1,109 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: streaming_postgres
+    environment:
+      POSTGRES_USER: ${DB_USER:-streaming}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
+      POSTGRES_DB: ${DB_NAME:-streaming_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-streaming}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: streaming_redis
+    command: redis-server --requirepass ${REDIS_PASSWORD:-changeme}
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-changeme}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    container_name: streaming_api
+    command: npx tsx src/server.ts
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://${DB_USER:-streaming}:${DB_PASSWORD:-changeme}@postgres:5432/${DB_NAME:-streaming_db}?connection_limit=20
+      REDIS_URL: redis://:${REDIS_PASSWORD:-changeme}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required}
+      JWT_ACCESS_EXPIRY: 15m
+      JWT_REFRESH_EXPIRY: 7d
+      UPLOAD_DIR: /app/storage/uploads
+      HLS_OUTPUT_DIR: /app/storage/hls
+      THUMBNAIL_DIR: /app/storage/thumbnails
+      MAX_FILE_SIZE: 5368709120
+      FFMPEG_PATH: ffmpeg
+      FFPROBE_PATH: ffprobe
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      RATE_LIMIT_MAX: 100
+      RATE_LIMIT_WINDOW: 1 minute
+      STORAGE_MODE: ${STORAGE_MODE:-local}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+      SIGNED_URL_EXPIRY: ${SIGNED_URL_EXPIRY:-3600}
+      DB_CONNECTION_LIMIT: 20
+      CLUSTER_ENABLED: "false"
+      CLUSTER_WORKERS: 0
+    volumes:
+      - storage_data:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: .
+    container_name: streaming_worker
+    command: npx tsx src/worker.ts
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${DB_USER:-streaming}:${DB_PASSWORD:-changeme}@postgres:5432/${DB_NAME:-streaming_db}?connection_limit=10
+      REDIS_URL: redis://:${REDIS_PASSWORD:-changeme}@redis:6379
+      UPLOAD_DIR: /app/storage/uploads
+      HLS_OUTPUT_DIR: /app/storage/hls
+      THUMBNAIL_DIR: /app/storage/thumbnails
+      FFMPEG_PATH: ffmpeg
+      FFPROBE_PATH: ffprobe
+      STORAGE_MODE: ${STORAGE_MODE:-local}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+    volumes:
+      - storage_data:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  storage_data:
